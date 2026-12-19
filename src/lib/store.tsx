@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { AppState, Lang, Listing, Notification, Offer, Order, OrderItem, User } from './types'
+import { firebaseSignOut } from '../services/firebaseAuth'
 
 const KEY = 'agribulk-state-v1'
 
@@ -80,6 +81,7 @@ interface Store extends AppState {
   lang: Lang
   t: (key: string) => string
   loginDemo: (role: 'farmer' | 'trader') => void
+  loginById: (id: string) => void
   register: (u: Omit<User, 'id'>) => void
   logout: () => void
   setLang: (l: Lang) => void
@@ -128,12 +130,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const demo = state.users.find(u => u.role === role && u.id === `demo-${role}`)
         if (demo) { setState(s => ({ ...s, currentUserId: demo.id })); setLangState(demo.language ?? 'en') }
       },
+      loginById: (id) => setState(s => ({ ...s, currentUserId: id })),
       register: (u) => {
         const nu: User = { ...u, id: uid() }
         setState(s => ({ ...s, users: [...s.users, nu], currentUserId: nu.id }))
         setLangState(u.language ?? 'en')
       },
-      logout: () => setState(s => ({ ...s, currentUserId: null, cart: [] })),
+      logout: () => { firebaseSignOut(); setState(s => ({ ...s, currentUserId: null, cart: [] })) },
       createListing: (l) => {
         const id = uid()
         patch(s => ({

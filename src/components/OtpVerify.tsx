@@ -1,60 +1,60 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { Loader2, CheckCircle2, ArrowLeft } from 'lucide-react'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { Loader2, CheckCircle2, AlertTriangle } from 'lucide-react'
 import { Btn, Card } from './ui'
-import { sendOtp, verifyOtp, maskPhone, resendCooldownRemaining } from '../lib/otp'
+import {
+  confirmPhoneOtp, sendPhoneOtp, hasPendingSession, maskPhone,
+  firebaseSignOut,
+} from '../services/firebaseAuth'
+import { firebaseConfigured } from '../lib/firebase'
 import { useStore } from '../lib/store'
 
 const LENGTH = 6
+const RESEND_SECONDS = 30
+
+interface NavState { phone?: string; e164?: string }
 
 /**
- * Professional 6-digit OTP verification screen.
- * The actual code is never rendered — it lives only inside lib/otp.ts (memory).
+ * Firebase Phone OTP verification screen.
+ * The OTP is verified exclusively by Firebase — this component never sees it.
+ * Phone + pending session live in memory (nav state + module), never in URLs/storage.
  */
-export function OtpVerify({ phone, role, title = 'Verify your mobile number' }: {
-  phone: string
-  role: 'farmer' | 'trader'
-  title?: string
-}) {
+export function OtpVerify({ role }: { role: 'farmer' | 'trader' }) {
   const nav = useNavigate()
-  const { loginDemo } = useStore()
+  const loc = useLocation()
+  const state = (loc.state ?? {}) as NavState
+  const phone = state.phone ?? ''
+  const { loginById, register, users } = useStore()
+
   const [digits, setDigits] = useState<string[]>(Array(LENGTH).fill(''))
   const [error, setError] = useState('')
   const [info, setInfo] = useState('')
   const [loading, setLoading] = useState(false)
   const [success, setSuccess] = useState(false)
-  const [resendIn, setResendIn] = useState(() => resendCooldownRemaining(phone))
+  const [resendIn, setResendIn] = useState(RESEND_SECONDS)
   const [resending, setResending] = useState(false)
+  const [sessionExpired, setSessionExpired] = useState(!hasPendingSession())
   const inputs = useRef<(HTMLInputElement | null)[]>([])
 
   const code = digits.join('')
   const complete = code.length === LENGTH && /^\d{6}$/.test(code)
 
-  // Ensure a code exists for this phone (silently respects cooldown/rate-limit).
-  useEffect(() => {
-    sendOtp(phone)
-    inputs.current[0]?.focus()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phone])
-
-  // resend countdown ticker
+  // countdown ticker
   useEffect(() => {
     if (resendIn <= 0) return
-    const t = setTimeout(() => setResendIn(resendCooldownRemaining(phone)), 1000)
+    const t = setTimeout(() => setResendIn(v => v - 1), 1000)
     return () => clearTimeout(t)
-  }, [resendIn, phone])
+  }, [resendIn])
 
   const setDigit = (i: number, v: string) => {
     const d = v.replace(/\D/g, '')
     if (!d) return
     const next = [...digits]
-    // allow paste of multiple digits into one box
     if (d.length > 1) {
       const chars = d.slice(0, LENGTH - i).split('')
       chars.forEach((c, k) => { next[i + k] = c })
       setDigits(next)
-      const focusIdx = Math.min(i + chars.length, LENGTH - 1)
-      inputs.current[focusIdx]?.focus()
+      inputs.current[Math.min(i + chars.length, LENGTH - 1)]?.focus()
       setError('')
       return
     }
@@ -82,65 +82,112 @@ export function OtpVerify({ phone, role, title = 'Verify your mobile number' }: 
     inputs.current[Math.min(text.length, LENGTH - 1)]?.focus()
   }
 
+  const afterVerified = async (firebasePhone?: string | null) => {
+    // Firebase user is authenticated; resolve the AgriBulk app role.
+    const phoneDigits = (firebasePhone ?? phone).replace(/\D/g, '')
+    const digits10 = phoneDigits.slice(-10)
+    const existing = users.find(u => u.phone.replace(/\D/g, '').slice(-10) === digits10)
+    if (existing) {
+      if (existing.role !== role) {
+        await firebaseSignOut()
+        setError(`This mobile number is registered as a ${existing.role === 'farmer' ? 'Farmer' : 'Trader'} account. Please use the correct login.`)
+        setSuccess(false)
+        return
+      }
+      loginById(existing.id)
+      nav(role === 'farmer' ? '/farmer' : '/trader')
+      return
+    }
+    // New user → role-specific registration flow.
+    if (role === 'farmer') {
+      sessionStorage.setItem('agribulk-pending-phone', digits10)
+      nav('/farmer/register')
+    } else {
+      register({ name: 'New Trader', phone: digits10, role: 'trader' })
+      nav('/trader/verify')
+    }
+  }
+
   const verify = async () => {
     if (!complete || loading) return
     setLoading(true)
     setError('')
-    // small artificial delay for realistic UX
-    await new Promise(r => setTimeout(r, 500))
-    const result = verifyOtp(phone, code)
-    setLoading(false)
-    if (result === 'ok') {
+    try {
+      const fbUser = await confirmPhoneOtp(code)
       setSuccess(true)
       setInfo('Mobile number verified successfully!')
-      setTimeout(() => {
-        if (role === 'farmer') {
-          const demoFarmer = ['9876543210', '9876500001'].includes(phone)
-          if (demoFarmer) { loginDemo('farmer'); nav('/farmer') }
-          else { sessionStorage.setItem('agribulk-pending-phone', phone); nav('/farmer/register') }
-        } else {
-          loginDemo('trader')
-          nav('/trader/verify')
-        }
-      }, 900)
-    } else {
-      const messages: Record<string, string> = {
-        incorrect: 'Incorrect verification code. Please try again.',
-        expired: 'This verification code has expired. Request a new code.',
-        no_code: 'No verification code found. Please request a new code.',
-        too_many_attempts: 'Too many incorrect attempts. Please request a new code.',
+      setTimeout(() => { afterVerified(fbUser.phoneNumber) }, 900)
+    } catch (e) {
+      setLoading(false)
+      const msg = e instanceof Error ? e.message : 'Something went wrong. Please try again.'
+      if (msg === 'SESSION_EXPIRED') {
+        setSessionExpired(true)
+        setError('Your verification session has expired. Please request a new code.')
+      } else {
+        setError(msg)
+        setDigits(Array(LENGTH).fill(''))
+        inputs.current[0]?.focus()
       }
-      setError(messages[result])
-      setDigits(Array(LENGTH).fill(''))
-      inputs.current[0]?.focus()
     }
   }
 
   const resend = async () => {
-    if (resendIn > 0 || resending) return
+    if (resendIn > 0 || resending || !phone) return
     setResending(true)
     setError('')
-    const r = sendOtp(phone)
-    await new Promise(res => setTimeout(res, 400))
-    setResending(false)
-    if (r.ok) {
-      setInfo('A new verification code has been sent.')
-      setResendIn(r.resendAfterSec)
-    } else {
-      setError(r.error)
-      setResendIn(resendCooldownRemaining(phone))
+    setInfo('')
+    try {
+      await sendPhoneOtp(phone, role)
+      setInfo('A new verification code has been sent to your phone.')
+      setSessionExpired(false)
+      setResendIn(RESEND_SECONDS)
+      setDigits(Array(LENGTH).fill(''))
+      inputs.current[0]?.focus()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not send a new code. Please try again.')
+    } finally {
+      setResending(false)
     }
+  }
+
+  if (!firebaseConfigured) {
+    return (
+      <Card className="p-6 text-center">
+        <AlertTriangle size={40} className="text-amber-500 mx-auto" />
+        <h3 className="font-bold text-lg mt-3">Firebase not configured</h3>
+        <p className="text-sm text-muted mt-2">
+          Phone verification requires Firebase environment variables. See <code>.env.example</code> and docs/AUTHENTICATION.md.
+          Demo Login remains available on the login page.
+        </p>
+        <Btn variant="secondary" className="mt-4" onClick={() => nav(role === 'farmer' ? '/farmer/login' : '/trader/login')}>Back to Login</Btn>
+      </Card>
+    )
+  }
+
+  if (!phone) {
+    return (
+      <Card className="p-6 text-center">
+        <AlertTriangle size={40} className="text-amber-500 mx-auto" />
+        <h3 className="font-bold text-lg mt-3">Verification session expired</h3>
+        <p className="text-sm text-muted mt-2">Please start again from the login page.</p>
+        <Btn className="mt-4" onClick={() => nav(role === 'farmer' ? '/farmer/login' : '/trader/login')}>Back to Login</Btn>
+      </Card>
+    )
   }
 
   return (
     <div>
-      <h2 className="text-3xl font-extrabold text-ink">{title}</h2>
-      <p className="text-muted mt-2">
-        Enter the 6-digit verification code sent to your registered mobile number.
-      </p>
+      <h2 className="text-3xl font-extrabold text-ink">Verify your mobile number</h2>
+      <p className="text-muted mt-2">Enter the 6-digit code sent to your phone.</p>
       <div className="mt-3 inline-flex items-center gap-2 bg-light text-forest rounded-full px-4 py-1.5 text-sm font-bold">
         {maskPhone(phone)}
       </div>
+
+      {sessionExpired && !success && (
+        <div className="bg-amber-50 border border-amber-200 text-amber-800 rounded-xl px-4 py-3 text-sm font-semibold mt-4">
+          Your verification session has expired. Please request a new code.
+        </div>
+      )}
 
       {success ? (
         <Card className="mt-6 p-6 text-center">
@@ -160,7 +207,8 @@ export function OtpVerify({ phone, role, title = 'Verify your mobile number' }: 
                 inputMode="numeric"
                 autoComplete={i === 0 ? 'one-time-code' : 'off'}
                 maxLength={LENGTH}
-                className={`w-11 h-14 sm:w-12 sm:h-16 text-center text-2xl font-extrabold rounded-xl border-2 bg-white focus:outline-none transition ${
+                disabled={sessionExpired}
+                className={`w-11 h-14 sm:w-12 sm:h-16 text-center text-2xl font-extrabold rounded-xl border-2 bg-white focus:outline-none transition disabled:bg-black/5 disabled:text-muted ${
                   error ? 'border-red-400 focus:border-red-500' : 'border-black/15 focus:border-primary focus:ring-2 focus:ring-primary/30'
                 }`}
               />
@@ -178,33 +226,29 @@ export function OtpVerify({ phone, role, title = 'Verify your mobile number' }: 
             </div>
           )}
 
-          <Btn onClick={verify} disabled={!complete || loading} className="w-full !py-4 !text-lg">
-            {loading ? <><Loader2 size={20} className="animate-spin" /> Verifying…</> : 'Verify & Continue'}
-          </Btn>
+          {!sessionExpired && (
+            <Btn onClick={verify} disabled={!complete || loading} className="w-full !py-4 !text-lg">
+              {loading ? <><Loader2 size={20} className="animate-spin" /> Verifying…</> : 'Verify & Continue'}
+            </Btn>
+          )}
 
           <div className="mt-5 text-center space-y-2">
             {resendIn > 0 ? (
               <p className="text-sm text-muted">Resend code in <b className="text-ink">{resendIn}s</b></p>
             ) : (
-              <button onClick={resend} disabled={resending} className="text-sm font-bold text-primary hover:underline disabled:opacity-50">
+              <button onClick={resend} disabled={resending || !phone} className="text-sm font-bold text-primary hover:underline disabled:opacity-50">
                 {resending ? 'Sending…' : 'Resend OTP'}
               </button>
             )}
             <div className="flex items-center justify-center gap-4 text-sm">
-              <button onClick={() => nav(role === 'farmer' ? '/farmer/login' : '/trader/login')} className="text-muted hover:text-ink font-semibold inline-flex items-center gap-1">
-                <ArrowLeft size={14} /> Change mobile number
+              <button onClick={() => nav(role === 'farmer' ? '/farmer/login' : '/trader/login', { state: null })} className="text-muted hover:text-ink font-semibold">
+                Change mobile number
               </button>
               <span className="text-black/15">|</span>
-              <button onClick={() => nav(role === 'farmer' ? '/farmer/login' : '/trader/login')} className="text-muted hover:text-ink font-semibold">
+              <button onClick={() => nav(role === 'farmer' ? '/farmer/login' : '/trader/login', { state: null })} className="text-muted hover:text-ink font-semibold">
                 Back to Login
               </button>
             </div>
-            <p className="text-xs text-muted pt-1">
-              {role === 'farmer' ? 'Want instant access? ' : ''}
-              {role === 'farmer' && (
-                <button className="text-primary font-bold" onClick={() => { loginDemo('farmer'); nav('/farmer') }}>Use Demo Login →</button>
-              )}
-            </p>
           </div>
         </>
       )}

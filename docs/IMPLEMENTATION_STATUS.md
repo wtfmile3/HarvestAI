@@ -100,7 +100,7 @@ Status legend: **Tested** = exercised in browser during verification; **Complete
 ## Known limitations
 
 - No real backend: state lives in `localStorage` per-browser. No cross-user realtime sync — farmer and trader must use the same browser profile to see each other's updates. Concurrency (two traders buying the same lot simultaneously) is not atomic; documented as demo limitation.
-- OTP is simulated — codes are never displayed; see `docs/AUTHENTICATION.md`. Real SMS requires a backend provider.
+- Phone auth uses Firebase Phone Authentication (real SMS OTP); requires `VITE_FIREBASE_*` env vars — see `docs/AUTHENTICATION.md`. Without config, Demo Login still works.
 - Payments are simulated.
 - Voice guidance uses browser SpeechSynthesis (best effort).
 - Telugu/Kannada/Malayalam/Bengali dictionaries currently fall back to English strings; Tamil and Hindi are translated.
