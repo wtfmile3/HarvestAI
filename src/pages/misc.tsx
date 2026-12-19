@@ -15,7 +15,7 @@ export const DEMO_SCREENS: DemoScreen[] = [
   { n: 5, name: 'Role Selection', path: '/select-role', group: 'public' },
   // Auth 06-10
   { n: 6, name: 'Farmer Login', path: '/farmer/login', group: 'auth' },
-  { n: 7, name: 'Farmer OTP Verification', path: '/farmer/otp', group: 'auth' },
+  { n: 7, name: 'Farmer OTP Verification', path: '/farmer/otp?phone=9876543210', group: 'auth' },
   { n: 8, name: 'Farmer Registration', path: '/farmer/register', group: 'auth' },
   { n: 9, name: 'Trader Login', path: '/trader/login', group: 'auth' },
   { n: 10, name: 'Trader Business Verification', path: '/trader/verify', group: 'auth' },

@@ -5,7 +5,7 @@ import { DemoFarmer, DemoTrader } from './lib/guards'
 import { FarmerShell, TraderShell, PublicNav, PublicFooter } from './components/Layout'
 
 import { Landing, About, HowItWorks, Contact, RoleSelect } from './pages/public'
-import { FarmerLogin, FarmerOtp, FarmerRegister, TraderLogin, TraderVerify } from './pages/auth'
+import { FarmerLogin, FarmerOtp, FarmerRegister, TraderLogin, TraderOtp, TraderVerify } from './pages/auth'
 import { SellFlow, ProductPublished } from './pages/farmerSell'
 import {
   FarmerDashboard, MyProducts, ProductDetails, EditProduct, OffersList, OfferDetails,
@@ -41,6 +41,7 @@ export default function App() {
           <Route path="/farmer/otp" element={<FarmerOtp />} />
           <Route path="/farmer/register" element={<FarmerRegister />} />
           <Route path="/trader/login" element={<TraderLogin />} />
+          <Route path="/trader/otp" element={<TraderOtp />} />
           <Route path="/trader/verify" element={<TraderVerify />} />
 
           {/* Farmer app (25 screens) */}

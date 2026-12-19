@@ -18,8 +18,8 @@ Stack: React 18 + TypeScript + Vite + React Router 6 + Tailwind CSS 3 + Lucide R
 ### Authentication & onboarding (06–10)
 | # | Screen | Status | Route |
 |---|--------|--------|-------|
-| 06 | Farmer Login (OTP demo) | Tested | `/farmer/login` |
-| 07 | Farmer OTP Verification | Completed | `/farmer/otp` |
+| 06 | Farmer Login (OTP) | Tested | `/farmer/login` |
+| 07 | Farmer OTP Verification | Tested | `/farmer/otp?phone=` (+ `/trader/otp`) |
 | 08 | Farmer Registration | Tested | `/farmer/register` |
 | 09 | Trader Login | Tested | `/trader/login` |
 | 10 | Trader Business Verification | Tested | `/trader/verify` |
@@ -100,7 +100,7 @@ Status legend: **Tested** = exercised in browser during verification; **Complete
 ## Known limitations
 
 - No real backend: state lives in `localStorage` per-browser. No cross-user realtime sync — farmer and trader must use the same browser profile to see each other's updates. Concurrency (two traders buying the same lot simultaneously) is not atomic; documented as demo limitation.
-- OTP is simulated (code shown on screen).
+- OTP is simulated — codes are never displayed; see `docs/AUTHENTICATION.md`. Real SMS requires a backend provider.
 - Payments are simulated.
 - Voice guidance uses browser SpeechSynthesis (best effort).
 - Telugu/Kannada/Malayalam/Bengali dictionaries currently fall back to English strings; Tamil and Hindi are translated.
